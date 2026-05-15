@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{% block title %}DataForge{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet" />
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --bg:        #0d0f14;
+            --surface:   #161920;
+            --surface2:  #1e2230;
+            --border:    #2a2f3d;
+            --accent:    #00e5a0;
+            --accent2:   #ff6b6b;
+            --accent3:   #7b8cff;
+            --text:      #e8eaf2;
+            --muted:     #6b7280;
+            --font-head: 'Syne', sans-serif;
+            --font-mono: 'DM Mono', monospace;
+            --radius:    6px;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: var(--font-mono);
+            font-size: 13px;
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        /* ── Top bar ── */
+        .topbar {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 0 24px;
+            height: 52px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .topbar-logo {
+            font-family: var(--font-head);
+            font-weight: 800;
+            font-size: 17px;
+            letter-spacing: -.5px;
+            color: var(--accent);
+            text-decoration: none;
+        }
+        .topbar-logo span { color: var(--text); }
+        .topbar-spacer { flex: 1; }
+        .topbar-meta { color: var(--muted); font-size: 11px; }
+
+        /* ── Layout ── */
+        .layout { display: flex; min-height: calc(100vh - 52px); }
+        .sidebar {
+            width: 240px;
+            min-width: 240px;
+            background: var(--surface);
+            border-right: 1px solid var(--border);
+            padding: 16px 0;
+            overflow-y: auto;
+            position: sticky;
+            top: 52px;
+            height: calc(100vh - 52px);
+        }
+        .main { flex: 1; padding: 24px; overflow: hidden; }
+
+        /* ── Sidebar nav ── */
+        .sidebar-section {
+            padding: 6px 16px 2px;
+            font-size: 10px;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            color: var(--muted);
+        }
+        .sidebar-link {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 16px;
+            color: var(--text);
+            text-decoration: none;
+            font-size: 12px;
+            border-left: 3px solid transparent;
+            transition: background .15s, border-color .15s;
+            cursor: pointer;
+        }
+        .sidebar-link:hover { background: var(--surface2); border-left-color: var(--border); }
+        .sidebar-link.active { border-left-color: var(--accent); color: var(--accent); background: rgba(0,229,160,.07); }
+        .sidebar-icon { width: 14px; text-align: center; }
+
+        /* ── Cards ── */
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 20px;
+            margin-bottom: 16px;
+        }
+        .card-title {
+            font-family: var(--font-head);
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--accent);
+            letter-spacing: .4px;
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        /* ── Forms ── */
+        label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+        input[type=text], input[type=number], select, textarea {
+            width: 100%;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 7px 10px;
+            color: var(--text);
+            font-family: var(--font-mono);
+            font-size: 12px;
+            outline: none;
+            transition: border-color .15s;
+        }
+        input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+        .form-row { margin-bottom: 12px; }
+        .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .form-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+
+        /* ── Buttons ── */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 7px 16px;
+            border: none;
+            border-radius: var(--radius);
+            font-family: var(--font-mono);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: opacity .15s, transform .1s;
+            text-decoration: none;
+        }
+        .btn:active { transform: scale(.97); }
+        .btn-primary { background: var(--accent); color: #000; }
+        .btn-primary:hover { opacity: .88; }
+        .btn-danger { background: var(--accent2); color: #fff; }
+        .btn-danger:hover { opacity: .88; }
+        .btn-ghost {
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--text);
+        }
+        .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+        .btn-sm { padding: 4px 10px; font-size: 11px; }
+
+        /* ── Badges / tags ── */
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 99px;
+            font-size: 10px;
+            font-weight: 500;
+        }
+        .badge-green { background: rgba(0,229,160,.15); color: var(--accent); border: 1px solid rgba(0,229,160,.3); }
+        .badge-red   { background: rgba(255,107,107,.15); color: var(--accent2); border: 1px solid rgba(255,107,107,.3); }
+        .badge-blue  { background: rgba(123,140,255,.15); color: var(--accent3); border: 1px solid rgba(123,140,255,.3); }
+        .badge-muted { background: var(--surface2); color: var(--muted); border: 1px solid var(--border); }
+
+        /* ── Messages ── */
+        .messages { margin-bottom: 16px; }
+        .msg {
+            padding: 9px 14px;
+            border-radius: var(--radius);
+            font-size: 12px;
+            margin-bottom: 6px;
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+        }
+        .msg-success { background: rgba(0,229,160,.1); border: 1px solid rgba(0,229,160,.25); color: var(--accent); }
+        .msg-error   { background: rgba(255,107,107,.1); border: 1px solid rgba(255,107,107,.25); color: var(--accent2); }
+        .msg-warning { background: rgba(255,193,7,.1); border: 1px solid rgba(255,193,7,.25); color: #ffc107; }
+        .msg-info    { background: rgba(123,140,255,.1); border: 1px solid rgba(123,140,255,.25); color: var(--accent3); }
+
+        /* ── Table ── */
+        .tbl-wrap { overflow-x: auto; border-radius: var(--radius); border: 1px solid var(--border); }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th {
+            background: var(--surface2);
+            padding: 8px 12px;
+            text-align: left;
+            font-size: 10px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            color: var(--muted);
+            white-space: nowrap;
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+        }
+        td { padding: 7px 12px; border-bottom: 1px solid var(--border); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        tr:last-child td { border-bottom: none; }
+        tr:hover td { background: var(--surface2); }
+        .tbl-empty { text-align: center; padding: 32px; color: var(--muted); }
+
+        /* ── Checkbox list ── */
+        .check-list { display: flex; flex-wrap: wrap; gap: 6px; }
+        .check-item {
+            display: flex; align-items: center; gap: 6px;
+            padding: 4px 10px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            cursor: pointer;
+            transition: border-color .15s, background .15s;
+            font-size: 12px;
+        }
+        .check-item input { accent-color: var(--accent); }
+        .check-item:has(input:checked) { border-color: var(--accent); background: rgba(0,229,160,.07); }
+
+        /* ── Op-log ── */
+        .log-entry {
+            display: flex;
+            gap: 12px;
+            padding: 8px 0;
+            border-bottom: 1px solid var(--border);
+            font-size: 11px;
+        }
+        .log-entry:last-child { border-bottom: none; }
+        .log-op { color: var(--accent3); min-width: 120px; font-weight: 500; }
+        .log-desc { color: var(--text); flex: 1; }
+        .log-time { color: var(--muted); white-space: nowrap; }
+
+        /* ── Section toggle ── */
+        details > summary {
+            cursor: pointer;
+            list-style: none;
+            user-select: none;
+        }
+        details > summary::before { content: '▶  '; font-size: 9px; }
+        details[open] > summary::before { content: '▼  '; }
+
+        /* ── Misc ── */
+        hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+        .text-muted { color: var(--muted); }
+        .text-accent { color: var(--accent); }
+        .mt-4 { margin-top: 4px; }
+        .mt-8 { margin-top: 8px; }
+        .mt-12 { margin-top: 12px; }
+        .flex { display: flex; }
+        .gap-8 { gap: 8px; }
+        .items-center { align-items: center; }
+        .justify-between { justify-content: space-between; }
+    </style>
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+
+<nav class="topbar">
+    <a class="topbar-logo" href="{% url 'cleaner:upload' %}">Data<span>Cleaner</span></a>
+    <div class="topbar-spacer"></div>
+    {% if request.resolver_match.kwargs.uid %}
+        <span class="topbar-meta">session {{ request.resolver_match.kwargs.uid|slice:":8" }}…</span>
+    {% endif %}
+</nav>
+
+{% block body %}{% endblock %}
+
+</body>
+</html>

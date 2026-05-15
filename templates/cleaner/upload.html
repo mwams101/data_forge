@@ -1,0 +1,133 @@
+{% extends "cleaner/base.html" %}
+{% block title %}Upload — DataCleaner{% endblock %}
+
+{% block extra_head %}
+    <style>
+        .upload-wrap {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: calc(100vh - 52px);
+            padding: 40px 16px;
+        }
+        .upload-box {
+            width: 100%;
+            max-width: 520px;
+        }
+        .upload-hero {
+            font-family: var(--font-head);
+            font-size: 36px;
+            font-weight: 800;
+            line-height: 1.1;
+            margin-bottom: 8px;
+            letter-spacing: -1px;
+        }
+        .upload-hero em { color: var(--accent); font-style: normal; }
+        .upload-sub { color: var(--muted); margin-bottom: 32px; font-size: 13px; }
+
+        .dropzone {
+            border: 2px dashed var(--border);
+            border-radius: 10px;
+            padding: 40px 24px;
+            text-align: center;
+            transition: border-color .2s, background .2s;
+            cursor: pointer;
+            position: relative;
+            margin-bottom: 24px;
+        }
+        .dropzone:hover, .dropzone.drag-over {
+            border-color: var(--accent);
+            background: rgba(0,229,160,.04);
+        }
+        .dropzone input[type=file] {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+            width: 100%;
+            height: 100%;
+        }
+        .dropzone-icon { font-size: 32px; margin-bottom: 10px; }
+        .dropzone-label { font-family: var(--font-head); font-size: 15px; font-weight: 600; }
+        .dropzone-hint { color: var(--muted); font-size: 11px; margin-top: 4px; }
+        .file-selected { color: var(--accent); margin-top: 8px; font-size: 12px; }
+
+        .options-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+    </style>
+{% endblock %}
+
+{% block body %}
+    <div class="upload-wrap">
+        <div class="upload-box">
+            <div class="upload-hero">Clean your<br><em>data</em>, fast.</div>
+            <p class="upload-sub">Upload a CSV, TSV, or JSON file to get started.<br>All processing happens in your session — nothing is stored permanently.</p>
+
+            {% if messages %}
+                <div class="messages">
+                    {% for msg in messages %}
+                        <div class="msg msg-{{ msg.tags }}">⚠ {{ msg }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            <form method="post" enctype="multipart/form-data" action="{% url 'cleaner:upload' %}">
+                {% csrf_token %}
+
+                <div class="dropzone" id="dropzone">
+                    <input type="file" name="file" id="file-input" accept=".csv,.tsv,.json,.txt" />
+                    <div class="dropzone-icon">📂</div>
+                    <div class="dropzone-label">Drop file here or click to browse</div>
+                    <div class="dropzone-hint">Supports CSV · TSV · JSON — up to ~50 MB</div>
+                    <div class="file-selected" id="file-name"></div>
+                </div>
+
+                <div class="options-row">
+                    <div class="form-row">
+                        <label for="file_format">File format</label>
+                        <select name="file_format" id="file_format">
+                            <option value="csv">CSV</option>
+                            <option value="tsv">TSV</option>
+                            <option value="json">JSON</option>
+                        </select>
+                    </div>
+                    <div class="form-row" id="sep-row">
+                        <label for="separator">Column separator</label>
+                        <input type="text" name="separator" id="separator" value="," maxlength="5" placeholder="," />
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;padding:11px;">
+                    ↑ Upload &amp; Start Cleaning
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const input = document.getElementById('file-input');
+        const nameEl = document.getElementById('file-name');
+        const formatSel = document.getElementById('file_format');
+        const sepRow = document.getElementById('sep-row');
+        const dropzone = document.getElementById('dropzone');
+
+        input.addEventListener('change', () => {
+            if (input.files[0]) {
+                nameEl.textContent = '✓ ' + input.files[0].name;
+                const ext = input.files[0].name.split('.').pop().toLowerCase();
+                if (ext === 'tsv') { formatSel.value = 'tsv'; document.getElementById('separator').value = '\t'; }
+                else if (ext === 'json') { formatSel.value = 'json'; }
+            }
+        });
+
+        formatSel.addEventListener('change', () => {
+            sepRow.style.display = formatSel.value === 'json' ? 'none' : '';
+        });
+
+        ['dragenter','dragover'].forEach(e => dropzone.addEventListener(e, ev => { ev.preventDefault(); dropzone.classList.add('drag-over'); }));
+        ['dragleave','drop'].forEach(e => dropzone.addEventListener(e, ev => { ev.preventDefault(); dropzone.classList.remove('drag-over'); }));
+        dropzone.addEventListener('drop', ev => {
+            const f = ev.dataTransfer.files[0];
+            if (f) { const dt = new DataTransfer(); dt.items.add(f); input.files = dt.files; input.dispatchEvent(new Event('change')); }
+        });
+    </script>
+{% endblock %}
