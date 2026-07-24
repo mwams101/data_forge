@@ -99,8 +99,20 @@
             <a class="sidebar-link" href="#" onclick="showPanel('add_column');return false;">
                 <span class="sidebar-icon">+</span> Add column
             </a>
+            <a class="sidebar-link" href="#" onclick="showPanel('map_value');return false;">
+                <span class="sidebar-icon">↦</span> Map value (A → B)
+            </a>
 
             <div class="sidebar-section" style="margin-top:10px;">Export</div>
+            <a class="sidebar-link" href="#" onclick="showPanel('export_file');return false;">
+                <span class="sidebar-icon">↓</span> Export as…
+            </a>
+            <a class="sidebar-link" href="#" onclick="showPanel('export_filtered');return false;">
+                <span class="sidebar-icon">⛃</span> Export filtered rows
+            </a>
+            <a class="sidebar-link" href="#" onclick="showPanel('export_values');return false;">
+                <span class="sidebar-icon">Σ</span> Export column values
+            </a>
             <a class="sidebar-link" href="{% url 'cleaner:export' ds.uid %}?fmt=csv">
                 <span class="sidebar-icon">↓</span> Download CSV
             </a>
@@ -520,6 +532,186 @@
                         </div>
                     </div>
                     <button type="submit" class="btn btn-primary">Apply</button>
+                </form>
+            </div>
+
+            <!-- Map value (A → B) -->
+            <div class="card op-panel" id="panel-map_value">
+                <div class="card-title">↦ Map Value (A → B)</div>
+                <form method="post" action="{% url 'cleaner:op_map_value' ds.uid %}">
+                    {% csrf_token %}
+                    <p class="text-muted" style="font-size:11px;margin-bottom:12px;">
+                        Wherever the source column matches a value, write a value into the
+                        target column. E.g. where <code>name</code> = "united nations",
+                        set <code>abbrv</code> = "un".
+                    </p>
+                    <div class="form-grid">
+                        <div class="form-row">
+                            <label>Source column (match on)</label>
+                            <select name="source_col">
+                                {% for h in headers %}<option value="{{ h }}">{{ h }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <label>Match mode</label>
+                            <select name="match_mode">
+                                <option value="exact">Exact match</option>
+                                <option value="iexact">Exact (case-insensitive)</option>
+                                <option value="contains">Contains</option>
+                                <option value="regex">Regex</option>
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <label>When source equals / matches</label>
+                            <input type="text" name="match_value" placeholder="e.g. united nations" />
+                        </div>
+                        <div class="form-row">
+                            <label>Target column (write to)</label>
+                            <select name="target_col">
+                                {% for h in headers %}<option value="{{ h }}">{{ h }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <label>Set target to</label>
+                            <input type="text" name="set_value" placeholder="e.g. un" />
+                        </div>
+                    </div>
+                    <div class="form-row mt-8">
+                        <label class="check-item" style="display:inline-flex;">
+                            <input type="checkbox" name="only_empty" value="1" /> Only fill empty / NA target cells
+                        </label>
+                    </div>
+                    <p class="text-muted mt-4" style="font-size:11px;">
+                        Need a brand-new target column? Add it first with “Add column”, then map into it.
+                    </p>
+                    <button type="submit" class="btn btn-primary mt-12">Apply</button>
+                </form>
+            </div>
+
+            <!-- Export filtered rows -->
+            <div class="card op-panel" id="panel-export_filtered">
+                <div class="card-title">⛃ Export Filtered Rows</div>
+                <form method="get" action="{% url 'cleaner:export_filtered' ds.uid %}">
+                    <p class="text-muted" style="font-size:11px;margin-bottom:12px;">
+                        Downloads only the rows where the chosen column meets a condition —
+                        e.g. <code>country</code> equals "US". Optionally sort the result.
+                        Your working data is unchanged.
+                    </p>
+                    <div class="form-grid">
+                        <div class="form-row">
+                            <label>Column</label>
+                            <select name="col">
+                                {% for h in headers %}<option value="{{ h }}">{{ h }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <label>Condition</label>
+                            <select name="mode">
+                                <option value="exact">Equals</option>
+                                <option value="iexact">Equals (case-insensitive)</option>
+                                <option value="contains">Contains</option>
+                                <option value="regex">Regex</option>
+                                <option value="gt">Greater than (numeric)</option>
+                                <option value="lt">Less than (numeric)</option>
+                                <option value="empty">Is empty / NA</option>
+                                <option value="not_empty">Is not empty</option>
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <label>Value</label>
+                            <input type="text" name="value" placeholder="e.g. US" />
+                        </div>
+                    </div>
+                    <div class="mt-12">
+                        <label style="margin-bottom:6px;">Sort by (optional) — keys apply in order; the first is primary, the rest break ties</label>
+                        {% for level in "1234" %}
+                            <div class="form-grid" style="margin-bottom:8px;">
+                                <select name="sort_col">
+                                    <option value="">{% if forloop.first %}— No sort —{% else %}— then by… —{% endif %}</option>
+                                    {% for h in headers %}<option value="{{ h }}">{{ h }}</option>{% endfor %}
+                                </select>
+                                <select name="sort_dir">
+                                    <option value="asc">Ascending</option>
+                                    <option value="desc">Descending</option>
+                                </select>
+                            </div>
+                        {% endfor %}
+                    </div>
+                    <div class="form-grid mt-8">
+                        <div class="form-row">
+                            <label>Format</label>
+                            <select name="fmt">
+                                <option value="csv">CSV (.csv)</option>
+                                <option value="tsv">TSV (.tsv)</option>
+                                <option value="json">JSON (.json)</option>
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <label>File name (optional)</label>
+                            <input type="text" name="filename" placeholder="e.g. us_rows" />
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary mt-12">↓ Download matching rows</button>
+                </form>
+            </div>
+
+            <!-- Export as… (custom filename) -->
+            <div class="card op-panel" id="panel-export_file">
+                <div class="card-title">↓ Export As…</div>
+                <form method="get" action="{% url 'cleaner:export' ds.uid %}">
+                    <p class="text-muted" style="font-size:11px;margin-bottom:12px;">
+                        Choose a name and format for the downloaded file. The extension is
+                        added automatically to match the format — leave the name blank to use
+                        the default.
+                    </p>
+                    <div class="form-grid">
+                        <div class="form-row">
+                            <label>File name</label>
+                            <input type="text" name="filename" placeholder="e.g. clean_export" />
+                        </div>
+                        <div class="form-row">
+                            <label>Format</label>
+                            <select name="fmt">
+                                <option value="csv">CSV (.csv)</option>
+                                <option value="tsv">TSV (.tsv)</option>
+                                <option value="json">JSON (.json)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary mt-12">↓ Download</button>
+                </form>
+            </div>
+
+            <!-- Export column values -->
+            <div class="card op-panel" id="panel-export_values">
+                <div class="card-title">Σ Export Column Values</div>
+                <form method="get" action="{% url 'cleaner:export_value_counts' ds.uid %}">
+                    <p class="text-muted" style="font-size:11px;margin-bottom:12px;">
+                        Downloads each distinct value in the chosen column with how many
+                        times it occurs (sorted most-frequent first). Set a minimum count
+                        to keep only the common, repeated values.
+                    </p>
+                    <div class="form-grid-3">
+                        <div class="form-row">
+                            <label>Column</label>
+                            <select name="col">
+                                {% for h in headers %}<option value="{{ h }}">{{ h }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <label>Min. occurrences</label>
+                            <input type="number" name="min_count" value="2" min="1" step="1" />
+                        </div>
+                        <div class="form-row">
+                            <label>Format</label>
+                            <select name="fmt">
+                                <option value="csv">CSV</option>
+                                <option value="tsv">TSV</option>
+                                <option value="json">JSON</option>
+                            </select>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary mt-12">↓ Download values</button>
                 </form>
             </div>
 

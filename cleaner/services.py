@@ -541,7 +541,251 @@ def remove_duplicates(data, headers, keep='first'):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 16. Export
+# 15b. Map a value into another column on match  (A → B)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def map_column_value(data, headers, source_col, target_col,
+                     match_mode, match_value, set_value, only_empty=False):
+    """
+    Wherever source_col matches match_value, write set_value into target_col.
+
+    Example: source_col='name', match_value='united nations' (exact),
+             target_col='abbrv', set_value='un'
+             → every row whose name is "united nations" gets abbrv = "un".
+
+    match_mode: 'exact' | 'iexact' | 'contains' | 'regex'
+    only_empty: when True, only fill target cells that are currently empty/NA.
+    """
+    if source_col not in headers:
+        raise ValueError(f'Source column "{source_col}" not found')
+    if target_col not in headers:
+        raise ValueError(f'Target column "{target_col}" not found')
+
+    re_obj = None
+    if match_mode == 'regex':
+        try:
+            re_obj = re.compile(match_value)
+        except re.error as e:
+            raise ValueError(f'Invalid regex: {e}')
+
+    new_data = copy_data(data)
+    affected = 0
+    for row in new_data:
+        v = row.get(source_col, '')
+        if match_mode == 'exact':
+            matched = v == match_value
+        elif match_mode == 'iexact':
+            matched = v.lower() == match_value.lower()
+        elif match_mode == 'contains':
+            matched = match_value in v
+        elif match_mode == 'regex':
+            matched = bool(re_obj.search(v))
+        else:
+            matched = False
+
+        if matched and not (only_empty and not is_na(row.get(target_col))):
+            row[target_col] = set_value
+            affected += 1
+
+    desc = (f"Mapped '{source_col}' [{match_mode}] '{match_value}' → "
+            f"'{target_col}' = '{set_value}': {affected} rows")
+    return new_data, headers[:], affected, desc
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 16. Merge multiple datasets
+# ─────────────────────────────────────────────────────────────────────────────
+
+def merge_datasets(datasets, mode='union', source_col='', new_columns=None):
+    """
+    Row-wise concatenation of several parsed files into one dataset.
+
+    datasets:   list of (filename, headers, data) tuples, in upload order.
+    mode:       'union'        → keep every column (first-appearance order),
+                                 missing cells become ''
+                'intersection' → keep only columns present in ALL files,
+                                 ordered as in the first file
+                'positional'   → ignore the files' own headers; map each file's
+                                 columns by position onto `new_columns`. Every
+                                 file must have exactly len(new_columns) columns.
+    source_col: optional column name; when set, each row records the
+                filename it came from.
+    new_columns: required for 'positional' — the shared column names to apply
+                to every file, in order.
+
+    Returns (headers, data, description).
+    """
+    if len(datasets) < 2:
+        raise ValueError('Need at least 2 files to merge')
+
+    if mode == 'positional':
+        data_cols = [c.strip() for c in (new_columns or []) if c and c.strip()]
+        if not data_cols:
+            raise ValueError('Positional merge requires new column names')
+        if len(data_cols) != len(set(data_cols)):
+            raise ValueError('New column names must be unique')
+        for filename, headers, _ in datasets:
+            if len(headers) != len(data_cols):
+                raise ValueError(
+                    f'"{filename}" has {len(headers)} column(s) but '
+                    f'{len(data_cols)} column name(s) were provided'
+                )
+    elif mode == 'intersection':
+        data_cols = [h for h in datasets[0][1]
+                     if all(h in headers for _, headers, _ in datasets[1:])]
+        if not data_cols:
+            raise ValueError('Files have no columns in common')
+    else:  # union
+        data_cols = []
+        for _, headers, _ in datasets:
+            for h in headers:
+                if h not in data_cols:
+                    data_cols.append(h)
+
+    merged_headers = list(data_cols)
+    if source_col:
+        if source_col in merged_headers:
+            raise ValueError(f'Column "{source_col}" already exists in the data')
+        merged_headers.append(source_col)
+
+    merged_data = []
+    for filename, headers, data in datasets:
+        for row in data:
+            if mode == 'positional':
+                # Map by position: new name i ← the value under the file's i-th header.
+                new_row = {data_cols[i]: str(row.get(headers[i], ''))
+                           for i in range(len(data_cols))}
+            else:
+                new_row = {h: str(row.get(h, '')) for h in data_cols}
+            if source_col:
+                new_row[source_col] = filename
+            merged_data.append(new_row)
+
+    names = ', '.join(f for f, _, _ in datasets)
+    desc = (f"Merged {len(datasets)} files ({mode}): {names} → "
+            f"{len(merged_data)} rows, {len(merged_headers)} columns")
+    return merged_headers, merged_data, desc
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 17. Column value frequencies ("common values")
+# ─────────────────────────────────────────────────────────────────────────────
+
+def column_value_counts(data, headers, col, min_count=1):
+    """
+    Frequency table for the distinct values in one column.
+
+    min_count: only include values occurring at least this many times.
+               Use 2 to get the "common" (repeated) values, 1 for all.
+
+    Returns (out_headers, out_rows) where
+        out_headers = [<col>, <count_col>]
+        out_rows    = [{<col>: value, <count_col>: 'n'}, ...]
+    sorted by count descending, then value ascending. The count column is
+    named 'count', or 'count_' if the source column is itself called 'count'.
+    """
+    if col not in headers:
+        raise ValueError(f'Column "{col}" not found')
+
+    counts = {}
+    for row in data:
+        v = row.get(col, '')
+        counts[v] = counts.get(v, 0) + 1
+
+    count_col = 'count_' if col == 'count' else 'count'
+    items = [(val, n) for val, n in counts.items() if n >= min_count]
+    items.sort(key=lambda kv: (-kv[1], kv[0]))
+
+    out_headers = [col, count_col]
+    out_rows = [{col: val, count_col: str(n)} for val, n in items]
+    return out_headers, out_rows
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 17b. Filter rows by a column condition (for filtered export)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def filter_rows(data, headers, col, mode, value,
+                sort_specs=None, sort_col='', sort_dir='asc'):
+    """
+    Return the subset of rows where `col` matches the condition, optionally
+    sorted by one or more columns.
+
+    mode: 'exact' | 'iexact' | 'contains' | 'regex'
+          | 'gt' | 'lt'           (numeric comparisons)
+          | 'empty' | 'not_empty'
+    sort_specs: list of (column, direction) pairs applied in priority order —
+                the first pair is the primary key, the next breaks ties, etc.
+                direction is 'asc' | 'desc'. Columns not in `headers` are
+                ignored. When omitted, falls back to the single
+                `sort_col`/`sort_dir` pair.
+    Sorting is numeric-aware: values parseable as numbers sort numerically and
+    ahead of non-numeric values.
+    """
+    if col not in headers:
+        raise ValueError(f'Column "{col}" not found')
+
+    re_obj = None
+    if mode == 'regex':
+        try:
+            re_obj = re.compile(value)
+        except re.error as e:
+            raise ValueError(f'Invalid regex: {e}')
+
+    result = []
+    for row in data:
+        v = row.get(col, '')
+        if mode == 'exact':
+            matched = v == value
+        elif mode == 'iexact':
+            matched = v.lower() == value.lower()
+        elif mode == 'contains':
+            matched = value in v
+        elif mode == 'regex':
+            matched = bool(re_obj.search(v))
+        elif mode == 'gt':
+            try:
+                matched = float(v) > float(value)
+            except (ValueError, TypeError):
+                matched = False
+        elif mode == 'lt':
+            try:
+                matched = float(v) < float(value)
+            except (ValueError, TypeError):
+                matched = False
+        elif mode == 'empty':
+            matched = is_na(v)
+        elif mode == 'not_empty':
+            matched = not is_na(v)
+        else:
+            matched = False
+
+        if matched:
+            result.append(row)
+
+    if sort_specs is None:
+        sort_specs = [(sort_col, sort_dir)] if sort_col else []
+    valid_specs = [(c, d) for c, d in sort_specs if c and c in headers]
+
+    def key_for(column):
+        def key(r):
+            x = r.get(column, '')
+            try:
+                return (0, float(x), '')
+            except (ValueError, TypeError):
+                return (1, 0.0, str(x).lower())
+        return key
+
+    # Apply the least-significant key first; a stable sort then lets each
+    # earlier (higher-priority) spec dominate the ones after it.
+    for column, direction in reversed(valid_specs):
+        result = sorted(result, key=key_for(column), reverse=(direction == 'desc'))
+
+    return result
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 18. Export
 # ─────────────────────────────────────────────────────────────────────────────
 
 def export_data(data, headers, fmt='csv', separator=','):

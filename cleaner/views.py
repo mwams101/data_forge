@@ -4,6 +4,7 @@ Handles file upload, all transformation operations, and export.
 Data is stored in Django's session between requests.
 """
 import json
+import re
 import uuid
 
 from django.contrib import messages
@@ -42,6 +43,24 @@ def _set_session_data(request, uid, data, headers):
     request.session[_data_key(uid)] = data
     request.session[_headers_key(uid)] = headers
     request.session.modified = True
+
+
+def _safe_filename_stem(raw, fallback):
+    """
+    Turn a user-supplied export name into a safe filename stem (no extension).
+
+    Guards the Content-Disposition header: strips any directory components,
+    a trailing recognised extension, and every character outside a safe set.
+    Returns `fallback` when nothing usable remains.
+    """
+    raw = (raw or "").strip()
+    raw = raw.replace("\\", "/").split("/")[-1]          # basename only
+    for ext in ("csv", "tsv", "json"):
+        if raw.lower().endswith("." + ext):
+            raw = raw[: -(len(ext) + 1)]
+            break
+    raw = re.sub(r"[^A-Za-z0-9 ._-]", "", raw).strip().strip(".").strip()
+    return raw or fallback
 
 
 def _apply_op(request, uid, op_name, new_data, new_headers, rows_affected, description):
@@ -111,6 +130,84 @@ def upload(request):
         return redirect("cleaner:workspace", uid=uid)
 
     return render(request, "cleaner/upload.html")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1b. Merge multiple files
+# ─────────────────────────────────────────────────────────────────────────────
+
+def merge(request):
+    """GET: render merge form. POST: parse and merge files, create DataSession."""
+    if request.method != "POST":
+        return render(request, "cleaner/merge.html")
+
+    files = request.FILES.getlist("files")
+    if len(files) < 2:
+        messages.error(request, "Select at least 2 files to merge.")
+        return redirect("cleaner:merge")
+
+    fmt = request.POST.get("file_format", "csv")
+    separator = "\t" if fmt == "tsv" else (request.POST.get("separator", ",") or ",")
+    mode = request.POST.get("mode", "union")
+    source_col = request.POST.get("source_col", "").strip() \
+        if request.POST.get("add_source") == "1" else ""
+
+    # Positional mode: shared column names, one per line or comma-separated.
+    raw_cols = request.POST.get("new_columns", "").replace("\n", ",")
+    new_columns = [c.strip() for c in raw_cols.split(",") if c.strip()]
+
+    datasets = []
+    for uploaded in files:
+        try:
+            content = uploaded.read().decode("utf-8", errors="replace")
+            headers, data = services.parse_file(content, fmt, separator)
+        except Exception as exc:
+            messages.error(request, f'Could not parse "{uploaded.name}": {exc}')
+            return redirect("cleaner:merge")
+        if not headers:
+            messages.error(request, f'"{uploaded.name}" appears to be empty or has no columns.')
+            return redirect("cleaner:merge")
+        datasets.append((uploaded.name, headers, data))
+
+    try:
+        merged_headers, merged_data, desc = services.merge_datasets(
+            datasets, mode, source_col or "", new_columns
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("cleaner:merge")
+
+    if not request.session.session_key:
+        request.session.create()
+
+    uid = str(uuid.uuid4())
+    stem = files[0].name.rsplit(".", 1)[0]
+    ds = DataSession.objects.create(
+        session_key=request.session.session_key,
+        uid=uid,
+        original_filename=f"{stem}_merged.{fmt}",
+        file_format=fmt,
+        separator=separator,
+        row_count_original=len(merged_data),
+        row_count_current=len(merged_data),
+    )
+    ds.set_headers(merged_headers)
+    ds.set_visible(merged_headers)
+    ds.add_log("merge_files", desc)
+    ds.save()
+
+    OperationHistory.objects.create(
+        session=ds,
+        op_type="merge_files",
+        params={"mode": mode, "files": [f.name for f in files],
+                "source_col": source_col, "new_columns": new_columns},
+        description=desc,
+        rows_affected=len(merged_data),
+    )
+
+    _set_session_data(request, uid, merged_data, merged_headers)
+    messages.success(request, desc)
+    return redirect("cleaner:workspace", uid=uid)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -493,6 +590,41 @@ def op_remove_duplicates(request, uid):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# 16b. Map value into another column on match (A → B)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@require_POST
+def op_map_value(request, uid):
+    data, headers = _get_session_data(request, uid)
+    if data is None:
+        return redirect("cleaner:upload")
+
+    source_col = request.POST.get("source_col", "")
+    target_col = request.POST.get("target_col", "")
+    match_mode = request.POST.get("match_mode", "exact")
+    match_value = request.POST.get("match_value", "")
+    set_value = request.POST.get("set_value", "")
+    only_empty = request.POST.get("only_empty") == "1"
+
+    if not (source_col and target_col):
+        messages.error(request, "Source and target columns are required.")
+        return redirect("cleaner:workspace", uid=uid)
+
+    try:
+        new_data, new_headers, affected, desc = services.map_column_value(
+            data, headers, source_col, target_col,
+            match_mode, match_value, set_value, only_empty
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("cleaner:workspace", uid=uid)
+
+    _apply_op(request, uid, "map_value", new_data, new_headers, affected, desc)
+    messages.success(request, desc)
+    return redirect("cleaner:workspace", uid=uid)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # 17. Export
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -508,8 +640,111 @@ def export(request, uid):
     separator = request.GET.get("separator", ds.separator) or ","
 
     content, content_type, ext = services.export_data(data, headers, fmt, separator)
+    default_stem = f'{ds.original_filename.rsplit(".", 1)[0]}_cleaned'
+    stem = _safe_filename_stem(request.GET.get("filename", ""), default_stem)
+    filename = f"{stem}.{ext}"
+
+    response = HttpResponse(content, content_type=f"{content_type}; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 17b. Export column value frequencies ("common values")
+# ─────────────────────────────────────────────────────────────────────────────
+
+def export_value_counts(request, uid):
+    """Download a value → count table for one column, filtered by min occurrences."""
+    ds = get_object_or_404(DataSession, uid=uid, session_key=request.session.session_key)
+    data, headers = _get_session_data(request, uid)
+
+    if data is None:
+        messages.error(request, "Session expired — please re-upload.")
+        return redirect("cleaner:upload")
+
+    col = request.GET.get("col", "")
+    if col not in headers:
+        messages.error(request, "Select a valid column to export values from.")
+        return redirect("cleaner:workspace", uid=uid)
+
+    try:
+        min_count = int(request.GET.get("min_count", 1))
+    except (ValueError, TypeError):
+        min_count = 1
+    min_count = max(1, min_count)
+
+    fmt = request.GET.get("fmt", ds.file_format)
+    separator = request.GET.get("separator", ds.separator) or ","
+
+    try:
+        out_headers, out_rows = services.column_value_counts(data, headers, col, min_count)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("cleaner:workspace", uid=uid)
+
+    if not out_rows:
+        messages.info(
+            request,
+            f'No values in "{col}" occur at least {min_count} time(s).',
+        )
+        return redirect("cleaner:workspace", uid=uid)
+
+    content, content_type, ext = services.export_data(out_rows, out_headers, fmt, separator)
     stem = ds.original_filename.rsplit(".", 1)[0]
-    filename = f"{stem}_cleaned.{ext}"
+    filename = f"{stem}_{col}_values.{ext}"
+
+    response = HttpResponse(content, content_type=f"{content_type}; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 17c. Export only rows matching a column condition (optionally sorted)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def export_filtered(request, uid):
+    """Download only the rows where a chosen column matches a condition."""
+    ds = get_object_or_404(DataSession, uid=uid, session_key=request.session.session_key)
+    data, headers = _get_session_data(request, uid)
+
+    if data is None:
+        messages.error(request, "Session expired — please re-upload.")
+        return redirect("cleaner:upload")
+
+    col = request.GET.get("col", "")
+    if col not in headers:
+        messages.error(request, "Select a valid column to filter on.")
+        return redirect("cleaner:workspace", uid=uid)
+
+    mode = request.GET.get("mode", "exact")
+    value = request.GET.get("value", "")
+
+    # Multi-column sort: paired lists of sort_col / sort_dir, in priority order.
+    sort_cols = request.GET.getlist("sort_col")
+    sort_dirs = request.GET.getlist("sort_dir")
+    sort_specs = []
+    for i, sc in enumerate(sort_cols):
+        if sc:
+            sd = sort_dirs[i] if i < len(sort_dirs) else "asc"
+            sort_specs.append((sc, sd))
+
+    fmt = request.GET.get("fmt", ds.file_format)
+    separator = request.GET.get("separator", ds.separator) or ","
+
+    try:
+        rows = services.filter_rows(data, headers, col, mode, value, sort_specs)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+        return redirect("cleaner:workspace", uid=uid)
+
+    if not rows:
+        messages.info(request, f'No rows matched {col} [{mode}] "{value}".')
+        return redirect("cleaner:workspace", uid=uid)
+
+    content, content_type, ext = services.export_data(rows, headers, fmt, separator)
+    default_stem = f'{ds.original_filename.rsplit(".", 1)[0]}_filtered'
+    stem = _safe_filename_stem(request.GET.get("filename", ""), default_stem)
+    filename = f"{stem}.{ext}"
 
     response = HttpResponse(content, content_type=f"{content_type}; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'

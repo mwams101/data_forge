@@ -1,0 +1,190 @@
+{% extends "cleaner/base.html" %}
+{% block title %}Merge files — DataCleaner{% endblock %}
+
+{% block extra_head %}
+    <style>
+        .upload-wrap {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: calc(100vh - 52px);
+            padding: 40px 16px;
+        }
+        .upload-box {
+            width: 100%;
+            max-width: 520px;
+        }
+        .upload-hero {
+            font-family: var(--font-head);
+            font-size: 36px;
+            font-weight: 800;
+            line-height: 1.1;
+            margin-bottom: 8px;
+            letter-spacing: -1px;
+        }
+        .upload-hero em { color: var(--accent); font-style: normal; }
+        .upload-sub { color: var(--muted); margin-bottom: 32px; font-size: 13px; }
+
+        .dropzone {
+            border: 2px dashed var(--border);
+            border-radius: 10px;
+            padding: 40px 24px;
+            text-align: center;
+            transition: border-color .2s, background .2s;
+            cursor: pointer;
+            position: relative;
+            margin-bottom: 24px;
+        }
+        .dropzone:hover, .dropzone.drag-over {
+            border-color: var(--accent);
+            background: rgba(0,229,160,.04);
+        }
+        .dropzone input[type=file] {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+            width: 100%;
+            height: 100%;
+        }
+        .dropzone-icon { font-size: 32px; margin-bottom: 10px; }
+        .dropzone-label { font-family: var(--font-head); font-size: 15px; font-weight: 600; }
+        .dropzone-hint { color: var(--muted); font-size: 11px; margin-top: 4px; }
+
+        .file-list { margin-top: 10px; text-align: left; display: inline-block; }
+        .file-list li { color: var(--accent); font-size: 12px; list-style: none; }
+
+        .options-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+        .source-row { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+        .source-row label { margin: 0; color: var(--text); font-size: 12px; cursor: pointer; }
+        .source-row input[type=checkbox] { accent-color: var(--accent); }
+        #source-col-input { flex: 1; display: none; }
+    </style>
+{% endblock %}
+
+{% block body %}
+    <div class="upload-wrap">
+        <div class="upload-box">
+            <div class="upload-hero">Merge files<br>into <em>one</em>.</div>
+            <p class="upload-sub">Combine multiple CSV or TSV files into a single dataset.<br>Rows are stacked in upload order — then clean and export as usual.</p>
+
+            {% if messages %}
+                <div class="messages">
+                    {% for msg in messages %}
+                        <div class="msg msg-{{ msg.tags }}">⚠ {{ msg }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            <form method="post" enctype="multipart/form-data" action="{% url 'cleaner:merge' %}">
+                {% csrf_token %}
+
+                <div class="dropzone" id="dropzone">
+                    <input type="file" name="files" id="file-input" accept=".csv,.tsv,.txt" multiple />
+                    <div class="dropzone-icon">🗂</div>
+                    <div class="dropzone-label">Drop files here or click to browse</div>
+                    <div class="dropzone-hint">Select 2 or more CSV / TSV files (same format)</div>
+                    <ul class="file-list" id="file-list"></ul>
+                </div>
+
+                <div class="options-row">
+                    <div class="form-row">
+                        <label for="file_format">File format</label>
+                        <select name="file_format" id="file_format">
+                            <option value="csv">CSV</option>
+                            <option value="tsv">TSV</option>
+                        </select>
+                    </div>
+                    <div class="form-row" id="sep-row">
+                        <label for="separator">Column separator</label>
+                        <input type="text" name="separator" id="separator" value="," maxlength="5" placeholder="," />
+                    </div>
+                </div>
+
+                <div class="form-row" style="margin-bottom:20px;">
+                    <label for="mode">Column handling</label>
+                    <select name="mode" id="mode">
+                        <option value="union">Union — keep all columns, blanks where missing</option>
+                        <option value="intersection">Intersection — keep only columns shared by all files</option>
+                        <option value="positional">Positional — ignore headers, map by column position onto new names</option>
+                    </select>
+                </div>
+
+                <div class="form-row" id="positional-row" style="margin-bottom:20px; display:none;">
+                    <label for="new_columns">New column names (one per line, or comma-separated)</label>
+                    <textarea name="new_columns" id="new_columns" rows="4"
+                              placeholder="date&#10;description&#10;amount"></textarea>
+                    <div class="dropzone-hint" style="text-align:left; margin-top:6px;">
+                        Every file must have exactly this many columns. Each file's
+                        columns are mapped left-to-right onto these names, whatever
+                        the file's own headers are called.
+                    </div>
+                </div>
+
+                <div class="source-row">
+                    <input type="checkbox" name="add_source" id="add_source" value="1" />
+                    <label for="add_source">Add source-file column</label>
+                    <input type="text" name="source_col" id="source-col-input" value="source_file" maxlength="100" placeholder="source_file" />
+                </div>
+
+                <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;padding:11px;">
+                    ⧉ Merge &amp; Start Cleaning
+                </button>
+            </form>
+
+            <p class="text-muted mt-12" style="font-size:11px;">
+                Only merging one file? <a href="{% url 'cleaner:upload' %}" class="text-accent">Upload a single file</a> instead.
+            </p>
+        </div>
+    </div>
+
+    <script>
+        const input = document.getElementById('file-input');
+        const listEl = document.getElementById('file-list');
+        const formatSel = document.getElementById('file_format');
+        const sepRow = document.getElementById('sep-row');
+        const dropzone = document.getElementById('dropzone');
+        const addSource = document.getElementById('add_source');
+        const sourceInput = document.getElementById('source-col-input');
+        const modeSel = document.getElementById('mode');
+        const positionalRow = document.getElementById('positional-row');
+
+        function renderList() {
+            listEl.innerHTML = '';
+            [...input.files].forEach(f => {
+                const li = document.createElement('li');
+                li.textContent = '✓ ' + f.name;
+                listEl.appendChild(li);
+            });
+            if (input.files[0]) {
+                const ext = input.files[0].name.split('.').pop().toLowerCase();
+                if (ext === 'tsv') { formatSel.value = 'tsv'; }
+                formatSel.dispatchEvent(new Event('change'));
+            }
+        }
+
+        input.addEventListener('change', renderList);
+
+        formatSel.addEventListener('change', () => {
+            sepRow.style.display = formatSel.value === 'tsv' ? 'none' : '';
+        });
+
+        addSource.addEventListener('change', () => {
+            sourceInput.style.display = addSource.checked ? '' : 'none';
+        });
+
+        modeSel.addEventListener('change', () => {
+            positionalRow.style.display = modeSel.value === 'positional' ? '' : 'none';
+        });
+
+        ['dragenter','dragover'].forEach(e => dropzone.addEventListener(e, ev => { ev.preventDefault(); dropzone.classList.add('drag-over'); }));
+        ['dragleave','drop'].forEach(e => dropzone.addEventListener(e, ev => { ev.preventDefault(); dropzone.classList.remove('drag-over'); }));
+        dropzone.addEventListener('drop', ev => {
+            const dt = new DataTransfer();
+            [...input.files].forEach(f => dt.items.add(f));
+            [...ev.dataTransfer.files].forEach(f => dt.items.add(f));
+            input.files = dt.files;
+            renderList();
+        });
+    </script>
+{% endblock %}
